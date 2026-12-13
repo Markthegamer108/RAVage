@@ -4,17 +4,15 @@
 
 [![Kritisches Update](https://img.shields.io/badge/CRITICAL-UPDATE-red?style=for-the-badge)](https://github.com/Markthegamer108/RAVage/releases/tag/v0.1.2)
 
-Macht aus beliebigen Audiodateien (mp3, wav, m4a, flac, was auch immer) eine
+Macht aus einer Audiodatei (mp3, wav, m4a, flac, was auch immer) eine
 `.rav`-Datei, die dein Ravensburger tiptoi-Stift (3203L) wirklich abspielt.
-Und entschlüsselt auch Werks-`.rav`-Dateien zurück zu ogg, einfach weil man
-kann.
+Und entschlüsselt auch Werks-`.rav`-Dateien zurück zu ogg.
 
-Die komplette RAV-„Verschlüsselung“ wurde aus dem Firmware-Update des Stifts
-(`Update3203L.upd`) mit Disassembler und viel Starren rekonstruiert. Alles
-ist von Grund auf implementiert und byte-exakt gegen Original-Dateien
-geprüft. Soweit wir wissen ist das die erste funktionierende
-Implementierung. Die Community hatte das Format vor ~10 Jahren als
-„ernsthafte Crypto“ abgehakt
+Ich habe das Format aus dem Firmware-Update des Stifts (`Update3203L.upd`)
+mit einem Disassembler und viel Starren rekonstruiert. Alles ist von Grund
+auf implementiert und byte-exakt gegen Original-Dateien geprüft. Soweit ich
+weiß ist das die erste funktionierende Implementierung. Die Community hatte
+das Format seit 2015 als „ernsthafte Crypto“ abgehakt
 ([Issue #115](https://github.com/entropia/tip-toi-reveng/issues/115)).
 
 ![GUI](docs/ravage/gui.png)
@@ -129,58 +127,54 @@ ausgeben). Dadurch ist die Verschlüsselung **verlustfrei**. Offizielle
 Stift-Dateien sind an diesen Stellen übrigens verlustbehaftet, unsere
 roundtrippen byte-exakt.
 
-> **Metadaten sind wichtig.** Der Stift lehnt Streams mit zu großem
-> Vorbis-Comment-Header ab. YouTube-Rips schleppen z. B. eine riesige
-> eingebettete „Synopsis“ mit; ein ~9-KB-Header scheitert, ~3,6 KB
-> funktioniert (das ist auch die Größe der Originale). Der Konverter
-> entfernt alle Metadaten (`-map_metadata -1`).
+Der Stift lehnt Streams mit zu großem Vorbis-Comment-Header ab. YouTube-Rips
+schleppen z. B. eine riesige eingebettete „Synopsis“ mit; ein ~9-KB-Header
+scheitert, ~3,6 KB funktioniert (das ist auch die Größe der Originale). Der
+Konverter entfernt deshalb alle Metadaten (`-map_metadata -1`). Nervig, aber
+so ist es.
 
-> **Klangformung.** Standardmäßig wendet der Konverter eine sanfte
-> „gezähmte“ Kette an: Hochpass bei 70 Hz (der kleine Lautsprecher des
-> Stifts kann keinen Subbass, der macht nur matschig), −4 dB Gain und ein
-> −1-dB-Peak-Limiter. Die GUI bietet „Much softer“ (−8 dB) und „Original
-> loudness“ (ohne Verarbeitung); das CLI hat `--gain-db` und `--no-tame`.
+Standardmäßig wendet der Konverter eine sanfte „gezähmte“ Kette an: Hochpass
+bei 70 Hz (der kleine Lautsprecher des Stifts kann keinen Subbass, der macht
+nur matschig), −4 dB Gain und ein −1-dB-Peak-Limiter. Die GUI bietet „Much
+softer“ (−8 dB) und „Original loudness“ (ohne Verarbeitung); das CLI hat
+`--gain-db` und `--no-tame`.
 
 ## Wie das Knacken lief
 
-Kurzfassung für alle, die den Weg mögen. Keine Side-Channels, keine
-geleakten Keys. Alles war offen sichtbar.
+Keine Side-Channels, keine geleakten Keys. Alles war offen zu sehen.
+Peinlich, eigentlich.
 
-1. **Der Kaninchenbau.** Das Wiki und Issue #115 (2015 geschlossen)
-   erklärten RAV-Dateien zu „ernsthafter Crypto“ und spekulierten, der
-   Schlüssel könnte auf einem Chip pro Stift liegen. ~10 Jahre hat niemand
-   es geknackt.
+Das Wiki und Issue #115 (2015 geschlossen) erklärten RAV-Dateien zu
+„ernsthafter Crypto“ und spekulierten, der Schlüssel könnte auf einem Chip
+pro Stift liegen. Zehn Jahre lang hat es niemand geknackt.
 
-2. **Die Firmware.** Ravensburger stellt das Firmware-Update des Stifts
-   (`Update3203L.upd`) direkt auf der Website bereit. Ein schlichtes
-   Cortex-M-Image (ARM Thumb-2), keine nennenswerte Verschleierung.
+Dann habe ich mir die Firmware angesehen. Ravensburger stellt das
+Firmware-Update des Stifts (`Update3203L.upd`) auf der eigenen Website
+bereit. Ein schlichtes Cortex-M-Image (ARM Thumb-2), keine nennenswerte
+Verschleierung. Suche im Image nach dem RAV-Magic `Ravensburgerv03`, und du
+landest bei der Audio-Open-Funktion `0x8DFE84`, die einen Key-Generator bei
+`0x8DF380` und die Decode-Schleife bei `0x8DF3B4` aufruft.
 
-3. **Den Audiopfad finden.** Suche im Image nach dem RAV-Magic
-   `Ravensburgerv03` → landet bei der Audio-Open-Funktion bei `0x8DFE84`,
-   die einen Key-Generator (`0x8DF380`) und die Decode-Schleife (`0x8DF3B4`)
-   aufruft.
+Der Key-Generator baut einen 512-Byte-Keystream aus `key8 = "CommonI2"`
+(ein fest verdrahteter String in der Firmware) plus einer 4096-Byte-Tabelle
+bei `0xDBADC`. Jeder Stift bringt den Entschlüsselungsschlüssel in seiner
+Firmware mit. Ein Pro-Stift-Geheimnis gab es nie. Es ist keine Kryptografie,
+sondern ein schicker XOR mit einer Lookup-Tabelle. Ja, wirklich.
 
-4. **Das „Geheimnis“ war öffentlich.** Der Key-Generator baut einen
-   512-Byte-Keystream aus `key8 = "CommonI2"` (ein fest verdrahteter String
-   in der Firmware) plus einer 4096-Byte-Tabelle bei Datei-Offset `0xDBADC`.
-   Jeder Stift wird mit seinem eigenen Entschlüsselungsschlüssel
-   ausgeliefert. Ein Pro-Stift-Geheimnis gab es nie. Es ist keine
-   Kryptografie, sondern ein schicker XOR mit einer Lookup-Tabelle.
+Die ersten Versuche waren auf dem PC perfekte Roundtrips, aber der Stift
+weigerte sich, unsere Dateien abzuspielen. Der Keystream-Index ist
+payload-relativ (`pos - 0x20`), der Op-Selector dagegen absolut (`pos & 3`).
+Die falsche Phase verschiebt den gesamten Stream, und der Stift überspringt
+die Datei still. Dieses Detail hat ein paar Tage gekostet. Spaß.
 
-5. **Verifizieren, scheitern, fixen.** Die ersten Versuche waren auf dem PC
-   perfekte Roundtrips, aber der Stift weigerte sich, unsere Dateien
-   abzuspielen. Der Keystream-Index ist payload-relativ (`pos - 0x20`), der
-   Op-Selector dagegen absolut (`pos & 3`). Die falsche Phase verschiebt den
-   gesamten Stream. Dieses Detail hat ein paar Tage gekostet.
+Der Stift ignoriert außerdem Ogg-Page-CRCs (schlampiger Decoder, unser
+Glück) und lehnt Streams mit fetten Vorbis-Comment-Headern ab. Ein
+~9-KB-YouTube-Rip-Header scheitert, die ~3,6-KB-Größe der Originale
+funktioniert.
 
-6. **Die Eigenheiten.** Der Stift ignoriert Ogg-Page-CRCs (schlampiger
-   Decoder, unser Glück) und lehnt Streams mit fetten
-   Vorbis-Comment-Headern ab. Ein ~9-KB-YouTube-Rip-Header scheitert, die
-   ~3,6-KB-Größe der Originale funktioniert.
-
-7. **Echte Hardware.** Old MacDonald. Olchi. Drei Chinesen mit dem
-   Kontrabass. Alles entschlüsselt zu `OggS`; eigene Dateien spielen auf dem
-   Stift. Fertig.
+Danach ließen sich Old MacDonald, Olchi und Drei Chinesen alle zu sauberem
+`OggS` entschlüsseln, und eigene Dateien spielten auf dem Stift. Fertig.
+Keine Ahnung, warum das zehn Jahre gedauert hat.
 
 ## Reverse-Engineering-Notizen
 

@@ -4,16 +4,16 @@
 
 [![Critical update](https://img.shields.io/badge/CRITICAL-UPDATE-red?style=for-the-badge)](https://github.com/Markthegamer108/RAVage/releases/tag/v0.1.2)
 
-Turns any audio file (mp3, wav, m4a, flac, whatever) into a `.rav` file your
-Ravensburger tiptoi pen (3203L) will actually play. It also decrypts stock
-`.rav` files back to ogg, because why not.
+Turns any audio file (mp3, wav, m4a, flac, whatever the hell) into a `.rav`
+file your Ravensburger tiptoi pen (3203L) will actually play. It also
+decrypts stock `.rav` files back to ogg.
 
-The whole RAV "encryption" was reverse engineered from the pen's firmware
-update (`Update3203L.upd`) with a disassembler and a lot of staring.
-Everything is implemented from scratch and checked byte-for-byte against
-original pen files. Far as we can tell, this is the first working
-implementation. The community wrote the format off as "serious crypto" about
-ten years ago ([issue #115](https://github.com/entropia/tip-toi-reveng/issues/115)).
+I worked the format out from the pen's firmware update (`Update3203L.upd`)
+with a disassembler and a lot of staring. Everything is implemented from
+scratch and checked byte-for-byte against original pen files. As far as I
+know, this is the first working implementation. The community had treated
+the format as "serious crypto" since 2015
+([issue #115](https://github.com/entropia/tip-toi-reveng/issues/115)).
 
 ![GUI](docs/ravage/gui.png)
 
@@ -133,52 +133,48 @@ plaintext is `0x00`, `0xFF`, `kb`, or `kb ^ 0xFF`, emit it unchanged), so
 encryption is **lossless**. Official pen files are actually lossy at those
 spots; ours round-trip byte-exact.
 
-> **Metadata matters.** The pen rejects streams whose Vorbis comment header
-> is too big. YouTube rips carry a huge embedded synopsis, and a ~9 KB
-> header fails. ~3.6 KB works, which is also what stock files use. The
-> converter strips all metadata (`-map_metadata -1`).
+The pen rejects streams whose Vorbis comment header is too big. YouTube rips
+carry a huge embedded synopsis, and a ~9 KB header fails. ~3.6 KB works,
+which is what stock files use, so the converter strips all metadata
+(`-map_metadata -1`). Annoying, but there it is.
 
-> **Sound shaping.** By default the converter applies a gentle "tamed"
-> chain: high-pass at 70 Hz (the pen's tiny speaker can't do sub-bass and it
-> just muddies things), −4 dB gain, and a −1 dB peak limiter. The GUI offers
-> "Much softer" (−8 dB) and "Original loudness" (no processing); the CLI has
-> `--gain-db` and `--no-tame`.
+By default the converter applies a gentle "tamed" chain: high-pass at 70 Hz
+(the pen's tiny speaker can't do sub-bass and it just muddies things), −4 dB
+gain, and a −1 dB peak limiter. The GUI offers "Much softer" (−8 dB) and
+"Original loudness" (no processing); the CLI has `--gain-db` and `--no-tame`.
 
 ## How it was cracked
 
-Short version for people who enjoy the chase. No side channels, no leaked
-keys. It was all sitting in plain sight.
+No side channels, no leaked keys. It was all sitting in plain sight.
+Embarrassing, really.
 
-1. **The rabbit hole.** The wiki and issue #115 (closed 2015) declared RAV
-   files encrypted with "serious crypto" and floated the idea that the key
-   might live on a per-pen chip. Nobody broke it for ~10 years.
+The wiki and issue #115 (closed 2015) declared RAV files encrypted with
+"serious crypto" and suggested the key might live on a per-pen chip. Nobody
+broke it for about ten years.
 
-2. **The firmware.** Ravensburger publishes the pen's firmware update
-   (`Update3203L.upd`) right on their website. It's a plain Cortex-M (ARM
-   Thumb-2) image, no obfuscation worth the name.
+Then I looked at the firmware. Ravensburger publishes the pen's update
+(`Update3203L.upd`) on their website. It's a plain Cortex-M (ARM Thumb-2)
+image with no obfuscation worth the name. Search it for the RAV magic
+`Ravensburgerv03` and you land on the audio open function at `0x8DFE84`,
+which calls a key generator at `0x8DF380` and the decode loop at `0x8DF3B4`.
 
-3. **Find the audio path.** Search the image for the RAV magic
-   `Ravensburgerv03` → lands on the audio open function at `0x8DFE84`, which
-   calls a key generator (`0x8DF380`) and the decode loop (`0x8DF3B4`).
+The key generator builds a 512-byte keystream from `key8 = "CommonI2"` (a
+hardcoded string in the firmware) plus a 4096-byte table at `0xDBADC`. Every
+pen ships with its decryption key baked in. There was never a per-pen
+secret. It's not cryptography, it's a fancy XOR with a lookup table. Yeah,
+really.
 
-4. **The "secret" was public.** The key generator builds a 512-byte
-   keystream from `key8 = "CommonI2"` (a hardcoded string literal in the
-   firmware) plus a 4096-byte table sitting in the image at `0xDBADC`. Every
-   pen ships with its decryption key baked in. There was never a per-pen
-   secret. It's not cryptography, it's a fancy XOR with a lookup table.
+The first files round-tripped perfectly on the PC, but the pen refused to
+play them. The keystream index is payload-relative (`pos - 0x20`) while the
+op selector is absolute (`pos & 3`). Getting that phase wrong silently
+shifted the whole stream. That little detail cost a couple of days. Fun.
 
-5. **Verify, fail, fix.** First attempts round-tripped perfectly on the PC
-   but the pen refused to play our files. The keystream index is
-   payload-relative (`pos - 0x20`), while the op selector is absolute
-   (`pos & 3`). Getting the phase wrong silently shifted the whole stream.
-   That little detail cost a couple of days.
+The pen also ignores Ogg page CRCs (sloppy decoder, lucky for us) and
+rejects streams with fat Vorbis comment headers. A ~9 KB YouTube-rip header
+fails; the ~3.6 KB stock size works.
 
-6. **The quirks.** The pen ignores Ogg page CRCs (sloppy decoder, lucky for
-   us) and rejects streams with fat Vorbis comment headers. A ~9 KB
-   YouTube-rip header fails; the ~3.6 KB stock size works.
-
-7. **Real hardware.** Old MacDonald. Olchi. Drei Chinesen. All decrypted to
-   `OggS`; custom files play on the pen. Done.
+After that, Old MacDonald, Olchi and Drei Chinesen all decrypted to `OggS`,
+and custom files played on the pen. Done. No idea why it took ten years.
 
 ## Reverse engineering notes
 
